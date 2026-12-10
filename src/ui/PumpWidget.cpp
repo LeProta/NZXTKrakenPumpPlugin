@@ -342,6 +342,10 @@ PumpWidget::PumpWidget(QWidget* parent)
     m_worker = new PumpWorker(&m_device);
     m_worker->presetPumpTachChannels(m_pumpTachIds);
     m_worker->moveToThread(m_thread);
+    // A glyph missing from the UI font (the ✕ ▾ ▸ of the fan panels) makes Qt look up its
+    // fallback fonts once per process: ~90 ms of GUI thread at the first show of the tab
+    // (tst_pumpwidget fontCost). Looked up first on the worker thread, it is then found cached.
+    connect(m_thread, &QThread::started, m_worker, [] { QFontMetrics(QFont()).horizontalAdvance(QChar(0x2715)); });
     connect(m_thread, &QThread::started, m_worker, &PumpWorker::start);
 
     connect(m_worker, &PumpWorker::deviceOpened, this,

@@ -6,7 +6,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QTimer>
+#include <QtWidgets>
 #include "fakes.h"
+#include "event_profiler.h"
 #include "ui/PumpWidget.h"
 
 using namespace NZXTKrakenPump;
@@ -39,6 +41,28 @@ void runFor(int ms)
 {
     QElapsedTimer t; t.start();
     while (t.elapsed() < ms) QTest::qWait(10);
+}
+
+// OpenRGB's own window is up before a plugin tab is shown: fonts, style and native
+// windowing are already initialised there, so do it here before measuring.
+void warmUpQt()
+{
+    QWidget warm;
+    auto* l = new QVBoxLayout(&warm);
+    auto* cb = new QComboBox; cb->addItems({ QStringLiteral("a"), QStringLiteral("b") });
+    l->addWidget(cb); l->addWidget(new QLabel(QStringLiteral("x"))); l->addWidget(new QPushButton(QStringLiteral("y")));
+    l->addWidget(new QLineEdit); l->addWidget(new QSpinBox); l->addWidget(new QSlider); l->addWidget(new QCheckBox);
+    warm.show();
+    if (!QTest::qWaitForWindowExposed(&warm))
+        qWarning("warm-up window not exposed");
+}
+
+void addSuperIoFans()   // 7 Super I/O headers in all, as on an NCT6799D
+{
+    for (int i = 2; i <= 6; ++i)
+        fake::lhwm.channels.append({ QStringLiteral("/lpc/nct6799d/0/control/%1").arg(i),
+                                     QStringLiteral("/lpc/nct6799d/0/fan/%1").arg(i),
+                                     QStringLiteral("Fan #%1").arg(i), QStringLiteral("Nuvoton NCT6799D") });
 }
 
 } // namespace
@@ -126,15 +150,48 @@ private slots:
         QCOMPARE(firstDuty(), 91);   // 30 + 70 * (85 - 50) / (90 - 50)
     }
 
+    // Measurement (run each row in its own process: the cost is paid once per process): first
+    // layout of a label showing a glyph missing from the UI font, like the ✕ of the fan panels.
+    void fontCost_data()
+    {
+        QTest::addColumn<QString>("family");
+        QTest::addColumn<bool>("prewarm");
+        QTest::newRow("UI font") << QString() << false;
+        QTest::newRow("UI font, glyph looked up first on another thread") << QString() << true;
+        QTest::newRow("Segoe UI Symbol") << QStringLiteral("font-family:\"Segoe UI Symbol\";") << false;
+    }
+    void fontCost()
+    {
+        QFETCH(QString, family);
+        QFETCH(bool, prewarm);
+        const QString css = QStringLiteral("font-size:12px;");
+        QLabel warm(QStringLiteral("warm")); warm.sizeHint();   // UI font already in use
+        qint64 otherThreadMs = -1;
+        if (prewarm) {   // what PumpWidget now does on its worker thread
+            QElapsedTimer o; o.start();
+            QThread* th = QThread::create([] { QFontMetrics(QFont()).horizontalAdvance(QChar(0x2715)); });
+            th->start(); th->wait(); delete th;
+            otherThreadMs = o.elapsed();
+        }
+        QLabel l(QString(QChar(0x2715)));
+        l.setStyleSheet(css + family);
+        QElapsedTimer t; t.start();
+        l.sizeHint();
+        const qint64 guiMs = t.elapsed();
+        QLabel ref(l.text());   // what the fan panels show
+        ref.setStyleSheet(css);
+        l.resize(40, 24); ref.resize(40, 24);
+        qInfo("MEASURE glyph U+2715, %s: GUI thread %lld ms, other thread %lld ms, same pixels as the UI font %d",
+              qPrintable(QFontInfo(l.font()).family()), guiMs, otherThreadMs,
+              int(l.grab().toImage() == ref.grab().toImage()));
+    }
+
     // Measurement, not a pass/fail check: GUI thread cost of the widget, hidden and shown,
     // with the sensor back end taking 3 s to start (as LibreHardwareMonitor does at boot).
     void guiThreadCost()
     {
         fake::lhwm.initDelayMs = 3000;
-        for (int i = 2; i <= 6; ++i)   // 7 Super I/O headers in all, as on an NCT6799D
-            fake::lhwm.channels.append({ QStringLiteral("/lpc/nct6799d/0/control/%1").arg(i),
-                                         QStringLiteral("/lpc/nct6799d/0/fan/%1").arg(i),
-                                         QStringLiteral("Fan #%1").arg(i), QStringLiteral("Nuvoton NCT6799D") });
+        addSuperIoFans();
         GuiGapProbe probe;
 
         QElapsedTimer t; t.start();
@@ -145,11 +202,26 @@ private slots:
         runFor(5000);                       // hidden: LHM start + 2 worker ticks
         const qint64 hiddenGap = probe.stop();
 
+        warmUpQt();
         t.restart();
+        profiler()->begin();
+        QElapsedTimer ph; ph.start();
         w->resize(1100, 800);
+        w->ensurePolished();
+        const qint64 polishMs = ph.restart();
+        if (w->layout()) w->layout()->activate();
+        const qint64 layoutMs = ph.restart();
+        w->winId();
+        const qint64 nativeMs = ph.restart();
         w->show();
+        const qint64 showCallMs = ph.restart();
         QVERIFY(QTest::qWaitForWindowExposed(w));
+        const qint64 exposeMs = ph.restart();
         const qint64 showMs = t.elapsed();
+        profiler()->end();
+        qInfo("MEASURE pump first show: polish %lld | layout %lld | native window %lld | show() %lld"
+              " | until exposed %lld ms; events %.1f ms, top:\n%s", polishMs, layoutMs, nativeMs, showCallMs,
+              exposeMs, profiler()->totalMs(), profiler()->top(8).constData());
 
         probe.start();
         runFor(3000);
@@ -165,5 +237,5 @@ private slots:
     }
 };
 
-QTEST_MAIN(TestPumpWidget)
+PROFILED_TEST_MAIN(TestPumpWidget)
 #include "tst_pumpwidget.moc"
