@@ -141,6 +141,9 @@ bool PumpWorker::tryOpen()
 
 void PumpWorker::setFanConfig(QString id, FanChannelConfig cfg)
 {
+    // interpDuty() needs the points in temperature order; a hand-edited settings.json may not be.
+    std::stable_sort(cfg.points.begin(), cfg.points.end(),
+                     [](const QPoint& a, const QPoint& b) { return a.x() < b.x(); });
     m_fanCfg[id] = cfg;
     m_lastDuty.remove(id);
     m_smoothTemp.remove(id);

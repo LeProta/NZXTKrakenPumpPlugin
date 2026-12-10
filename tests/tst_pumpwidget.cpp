@@ -104,6 +104,28 @@ private slots:
                  QStringLiteral("CPU Average"));
     }
 
+    // settings.json can be edited by hand: a custom curve whose points are out of order
+    // must still be applied as a curve over temperature (85 °C here: 30 % at 50 °C, 100 % at 90 °C).
+    void unsortedCurveFromFileIsAppliedInTemperatureOrder()
+    {
+        fake::lhwm.values[QStringLiteral("/amdcpu/0/temperature/2")] = 85.f;
+        QDir().mkpath(m_cfgDir + QStringLiteral("/OpenRGB/NZXTKrakenPump"));
+        QFile f(m_cfgDir + QStringLiteral("/OpenRGB/NZXTKrakenPump/settings.json"));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(R"({"v":3,"fans":{"/lpc/nct6799d/0/control/1":{"mode":3,"source":"CPU Average",
+                  "rise":100,"fall":100,"zero":0,"fixed":50,"curve":[[30,20],[90,100],[50,30]]}}})");
+        f.close();
+
+        PumpWidget w;
+        const auto firstDuty = [] {
+            for (const auto& c : fake::lhwm.setDutyCalls)
+                if (c.first == QLatin1String("/lpc/nct6799d/0/control/1")) return c.second;
+            return -1;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(firstDuty() >= 0, 5000);
+        QCOMPARE(firstDuty(), 91);   // 30 + 70 * (85 - 50) / (90 - 50)
+    }
+
     // Measurement, not a pass/fail check: GUI thread cost of the widget, hidden and shown,
     // with the sensor back end taking 3 s to start (as LibreHardwareMonitor does at boot).
     void guiThreadCost()
