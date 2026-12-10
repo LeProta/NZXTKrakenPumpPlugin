@@ -42,7 +42,6 @@ struct Gpu {
     int          desired = -1;
     int          applied = -1;
     int          floorLevel = 0;
-    int          lastDuty = -1;
     bool         touched = false;
     bool         failLogged = false;
     bool         rpmLogged = false;
@@ -231,7 +230,7 @@ float NvmlFan::value(const QString& id) const
     Gpu* g = m_d->find(id, &isFan);
     if (!g || !m_d->inited) return 0.f;
     if (!isFan) {
-        if (g->lastDuty >= 0) return float(g->lastDuty);
+        if (g->applied >= 0) return float(g->applied);   // floor and hardware range included
         unsigned pct = 0;
         return m_d->fFanPct(g->dev, 0, &pct) == NVML_SUCCESS ? float(pct) : 0.f;
     }
@@ -261,7 +260,6 @@ bool NvmlFan::setDuty(const QString& id, int percent)
         g->touched = true;
     }
     g->desired = std::clamp(percent, int(g->minPct), int(g->maxPct));
-    g->lastDuty = percent;
     return m_d->apply(*g);
 }
 
@@ -273,7 +271,6 @@ void NvmlFan::setDefault(const QString& id)
         g->touched = false;
         g->desired = g->applied = -1;
         g->floorLevel = 0;
-        g->lastDuty = -1;
         const bool others = std::any_of(m_d->gpus.cbegin(), m_d->gpus.cend(),
                                         [](const Gpu& x) { return x.touched; });
         if (!others) QFile::remove(Impl::markerPath());

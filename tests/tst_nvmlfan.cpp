@@ -96,6 +96,17 @@ private slots:
         QCOMPARE(f.value(QStringLiteral("nvml/0/fan")), 1100.f);
         f.setDefault(QStringLiteral("nvml/0/control"));
     }
+    // The duty shown in the UI is the one the fans run at: with the 75 °C floor active,
+    // a 30 % request runs at 60 %.
+    void reportsAppliedDutyWhenFloorIsActive()
+    {
+        NvmlFan f; QVERIFY(f.init());
+        temp(80);
+        QVERIFY(f.setDuty(QStringLiteral("nvml/0/control"), 30));
+        QCOMPARE(pct(0), 60u);
+        QCOMPARE(f.value(QStringLiteral("nvml/0/control")), 60.f);
+        f.setDefault(QStringLiteral("nvml/0/control"));
+    }
     void clampsBelowHardwareMinimum()
     {
         NvmlFan f; QVERIFY(f.init());
