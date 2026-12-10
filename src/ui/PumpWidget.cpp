@@ -1164,9 +1164,10 @@ FanChannelConfig& PumpWidget::fanCfg(const QString& id)
             for (const QString& s : m_srcIds)
                 if (s.startsWith(QStringLiteral("/amdcpu"))
                     || s.startsWith(QStringLiteral("/intelcpu"))) { def.sourceId = s; break; }
+            const int gpuAvg = m_srcNames.indexOf(QStringLiteral("GPU Average"));
             if ((id.startsWith(QStringLiteral("adlx/")) || id.startsWith(QStringLiteral("nvml/")))
-                && m_srcIds.contains(QStringLiteral("GPU Average")))
-                def.sourceId = QStringLiteral("GPU Average");
+                && gpuAvg >= 0)
+                def.sourceId = m_srcIds.value(gpuAvg);
         }
         m_fanCfgs.insert(id, def);
     }

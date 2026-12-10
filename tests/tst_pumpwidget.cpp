@@ -83,6 +83,27 @@ private slots:
         fake::lhwm.values[QStringLiteral("/gpu-amd/0/temperature/0")] = 70.f;
     }
 
+    // Documented default (README / v1.0.8): a GPU fan without saved settings follows "GPU Average".
+    void gpuFanDefaultsToGpuAverage()
+    {
+        {
+            PumpWidget w;
+            QTRY_VERIFY_WITH_TIMEOUT(std::any_of(fake::lhwm.setDutyCalls.cbegin(),
+                                                 fake::lhwm.setDutyCalls.cend(),
+                                                 [](const QPair<QString, int>& c) {
+                                                     return c.first == QLatin1String("adlx/0/control"); }),
+                                     5000);
+        }   // destructor saves the configuration
+        const QJsonObject fans = savedFans();
+        QVERIFY(fans.contains(QStringLiteral("adlx/0/control")));
+        QCOMPARE(fans.value(QStringLiteral("adlx/0/control")).toObject()
+                     .value(QStringLiteral("source")).toString(),
+                 QStringLiteral("GPU Average"));
+        QCOMPARE(fans.value(QStringLiteral("/lpc/nct6799d/0/control/1")).toObject()
+                     .value(QStringLiteral("source")).toString(),
+                 QStringLiteral("CPU Average"));
+    }
+
     // Measurement, not a pass/fail check: GUI thread cost of the widget, hidden and shown,
     // with the sensor back end taking 3 s to start (as LibreHardwareMonitor does at boot).
     void guiThreadCost()
