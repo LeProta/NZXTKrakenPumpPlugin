@@ -7,6 +7,8 @@
 #include <QJsonObject>
 #include <QTimer>
 #include <QtWidgets>
+#include <windows.h>
+#include <intrin.h>
 #include "fakes.h"
 #include "event_profiler.h"
 #include "ui/PumpWidget.h"
@@ -55,6 +57,21 @@ void warmUpQt()
     warm.show();
     if (!QTest::qWaitForWindowExposed(&warm))
         qWarning("warm-up window not exposed");
+}
+
+// CPU time (all threads, user + kernel) used by this process so far, in ms: cycles
+// (QueryProcessCycleTime) converted with the time-stamp counter rate measured once.
+double processCpuMs()
+{
+    static const double tscPerMs = [] {
+        QElapsedTimer t; t.start();
+        const unsigned long long c0 = __rdtsc();
+        while (t.elapsed() < 200) {}
+        return double(__rdtsc() - c0) / (t.nsecsElapsed() / 1e6);
+    }();
+    ULONG64 cycles = 0;
+    QueryProcessCycleTime(GetCurrentProcess(), &cycles);
+    return double(cycles) / tscPerMs;
 }
 
 void addSuperIoFans()   // 7 Super I/O headers in all, as on an NCT6799D
@@ -184,6 +201,36 @@ private slots:
         qInfo("MEASURE glyph U+2715, %s: GUI thread %lld ms, other thread %lld ms, same pixels as the UI font %d",
               qPrintable(QFontInfo(l.font()).family()), guiMs, otherThreadMs,
               int(l.grab().toImage() == ref.grab().toImage()));
+    }
+
+    // Measurement, not a pass/fail check: CPU used by the plugin per second (7 Super I/O fans,
+    // GPU fan, Kraken), hidden then shown, and the GUI thread's share when shown.
+    void cpuCost()
+    {
+        if (!qEnvironmentVariableIsSet("NZXT_MEASURE_CPU"))
+            QSKIP("~25 s measurement: set NZXT_MEASURE_CPU=1 to run it");
+        addSuperIoFans();
+        warmUpQt();
+        double c0 = processCpuMs();
+        runFor(5000);
+        const double idle = (processCpuMs() - c0) / 5.0;
+        auto* w = new PumpWidget;
+        runFor(3000);
+        c0 = processCpuMs();
+        runFor(8000);
+        const double hidden = (processCpuMs() - c0) / 8.0;
+        w->resize(1100, 800);
+        w->show();
+        QVERIFY(QTest::qWaitForWindowExposed(w));
+        runFor(2000);
+        profiler()->begin();
+        c0 = processCpuMs();
+        runFor(8000);
+        const double shown = (processCpuMs() - c0) / 8.0;
+        profiler()->end();
+        qInfo("MEASURE pump cpu: hidden %.1f ms/s | shown %.1f ms/s, GUI events %.1f ms/s | idle loop %.1f ms/s;"
+              " top GUI:\n%s", hidden, shown, profiler()->totalMs() / 8.0, idle, profiler()->top(6).constData());
+        delete w;
     }
 
     // Measurement, not a pass/fail check: GUI thread cost of the widget, hidden and shown,
