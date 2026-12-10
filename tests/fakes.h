@@ -26,6 +26,7 @@ struct Lhwm {
     int                    failSetDuty = 0;
     QVector<QPair<QString, int>> setDutyCalls;
     QStringList            setDefaultCalls;
+    int                    initDelayMs = 0;   // simulates a slow LHM start (boot)
 };
 
 extern Device dev;

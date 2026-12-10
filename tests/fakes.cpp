@@ -1,5 +1,6 @@
 #include "fakes.h"
 #include "sensors/LhwmFans.h"
+#include <QThread>
 
 namespace fake {
 Device dev;
@@ -46,6 +47,7 @@ bool KrakenPumpDevice::anySupportedPresent() { return fake::dev.present; }
 
 bool LhwmFans::init()
 {
+    if (fake::lhwm.initDelayMs > 0) QThread::msleep(fake::lhwm.initDelayMs);
     m_channels.clear();
     m_temps.clear();
     for (const auto& c : fake::lhwm.channels)
